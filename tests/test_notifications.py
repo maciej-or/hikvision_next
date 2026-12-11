@@ -6,7 +6,10 @@ from homeassistant.core import HomeAssistant, Event
 from custom_components.hikvision_next.notifications import EventNotificationsView
 from custom_components.hikvision_next.const import HIKVISION_EVENT, RTSP_PORT_FORCED
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from types import SimpleNamespace
 from unittest.mock import MagicMock
+from custom_components.hikvision_next.isapi import AlertInfo, IPCamera
+from custom_components.hikvision_next.isapi.models import AnalogCamera
 from tests.conftest import load_fixture, TEST_HOST_IP, TEST_CONFIG, TEST_CONFIG_OUTSIDE_NETWORK
 from homeassistant.const import (
     STATE_ON,
@@ -283,3 +286,37 @@ async def test_nvr_and_cam_notification_alert(
     assert sensor_cam_2.state == STATE_OFF
     assert sensor_cam_3.state == STATE_ON
     assert sensor_nvr_1.state == STATE_ON
+
+
+def _hybrid_nvr_view(analog_inputs: int, ip_cameras: list[IPCamera]) -> EventNotificationsView:
+    """Build a view for a hybrid NVR without starting the integration."""
+    view = EventNotificationsView(MagicMock())
+    view.device = SimpleNamespace(
+        capabilities=SimpleNamespace(analog_cameras_inputs=analog_inputs),
+        cameras=[AnalogCamera(i, f"Analog {i}", "", "", i, "") for i in range(1, analog_inputs + 1)] + ip_cameras,
+    )
+    return view
+
+
+@pytest.mark.parametrize(
+    ("event_channel", "expected_channel"),
+    [(33, 9), (34, 10)],
+)
+def test_update_alert_channel_hybrid_nvr_ip_cameras(event_channel: int, expected_channel: int) -> None:
+    """IP cameras whose input_port is 1 must still map to their own NVR channel (D1=33, D2=34)."""
+    ip_cameras = [
+        IPCamera(9, "IP 1", "", "", 1, "HIKVISION"),
+        IPCamera(10, "IP 2", "", "", 1, "HIKVISION"),
+    ]
+    view = _hybrid_nvr_view(8, ip_cameras)
+    alert = AlertInfo(channel_id=event_channel, io_port_id=0, event_id="motiondetection")
+    view.update_alert_channel(alert)
+    assert alert.channel_id == expected_channel
+
+
+def test_update_alert_channel_falls_back_to_input_port() -> None:
+    """Without a matching id the previous input_port lookup is still used."""
+    view = _hybrid_nvr_view(0, [IPCamera(5, "IP", "", "", 2, "HIKVISION")])
+    alert = AlertInfo(channel_id=34, io_port_id=0, event_id="motiondetection")
+    view.update_alert_channel(alert)
+    assert alert.channel_id == 5

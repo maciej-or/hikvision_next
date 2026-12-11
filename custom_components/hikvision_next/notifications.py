@@ -154,6 +154,15 @@ class EventNotificationsView(HomeAssistantView):
         """Fix channel id for NVR/DVR alert."""
 
         if alert.channel_id > 32:
+            # On hybrid NVRs IP cameras get ids right after the analog inputs,
+            # so IP channel D<n> is reported as 32 + n and has id analog_inputs + n.
+            # camera.input_port is the port on the camera side (1 for most IP cameras),
+            # so it cannot be used to match the NVR digital channel number.
+            expected_id = self.device.capabilities.analog_cameras_inputs + (alert.channel_id - 32)
+            if any(isinstance(camera, IPCamera) and camera.id == expected_id for camera in self.device.cameras):
+                alert.channel_id = expected_id
+                return alert
+
             # channel id above 32 is an IP camera
             # On DVRs that support analog cameras 33 may not be
             # camera 1 but camera 5 for example
